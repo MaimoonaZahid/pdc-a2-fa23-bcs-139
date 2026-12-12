@@ -1,0 +1,13 @@
+.git
+data
+kaggle
+jenkins
+scripts
+report
+config
+*.md
+train.txt
+test.txt
+artifacts/*
+!artifacts/model.pt
+!artifacts/metrics.json

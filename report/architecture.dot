@@ -1,0 +1,36 @@
+digraph G {
+  rankdir=TB; bgcolor="white"; pad=0.3; nodesep=0.5; ranksep=0.45; newrank=true;
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, fillcolor="#F3F4F6", color="#6B7280", width=2.6];
+  edge [fontname="Helvetica", fontsize=9.5, color="#374151"];
+
+  grader [label="Grader / student\ngit push data/batch_XX.csv", fillcolor="#FEF3C7"];
+  gh [label="GitHub repo\npdc-a2-fa23-bcs-139"];
+
+  subgraph cluster_vm { label="Cloud VM  (AWS EC2, 4 GB RAM)"; labeljust=l; fontname="Helvetica-Bold"; fontsize=11; style="rounded"; color="#2563EB";
+    jenkins [label="Jenkins Freestyle job  ->  jenkins/build.sh\n(Kaggle + Docker Hub secrets in Jenkins Credentials)", fillcolor="#DBEAFE", width=4.2];
+    gate [label="Gate:  new accuracy  >  curl $APP_URL/accuracy ?", shape=box, style="filled", fillcolor="#FDE68A", width=4.2];
+    rej [label="print \"model rejected\"\n(nothing changes)", fillcolor="#FEE2E2"];
+    dep [label="docker build, push :latest + :build-N\ndocker rm -f / run -d --restart always\nnew checkpoint version, \"model deployed\"", fillcolor="#D1FAE5", width=3.4];
+    app [label="App container  (FastAPI :8000)\nGET /accuracy   POST /predict", fillcolor="#A7F3D0", width=3.4];
+  }
+
+  subgraph cluster_kaggle { label="Kaggle  (GPU T4 x2)"; labeljust=l; fontname="Helvetica-Bold"; fontsize=11; style="rounded"; color="#059669";
+    {rank=same; food [label="dansbecker/food-101\n(images stay on Kaggle)", fillcolor="#ECFDF5"];
+     dsb [label="private dataset\nfa23-bcs-139-batches", fillcolor="#ECFDF5"];
+     ckpt [label="private dataset\nfa23-bcs-139-checkpoint\nmodel.pt + metrics.json", fillcolor="#ECFDF5"];}
+    kernel [label="Kernel  train.py   (PyTorch DDP: 1 process per GPU, NCCL all-reduce)\nfirst run: ImageNet ResNet-50, 18 epochs on train.txt\nretrain: checkpoint + batch rows + 30k replay, 5 epochs  ->  test.txt top-1", fillcolor="#6EE7B7", width=6];
+  }
+  hub [label="Docker Hub (public)\nfa23-bcs-139-food101", fillcolor="#E0E7FF"];
+
+  grader -> gh [label=" git push"];
+  gh -> jenkins [label=" webhook  /github-webhook/"];
+  jenkins -> dsb [label=" 1. kaggle datasets version\n     + wait for status ready"];
+  jenkins -> kernel [label=" 2. kaggle kernels push -p kaggle/\n 3. poll kernels status (40 min)"];
+  food -> kernel; dsb -> kernel; ckpt -> kernel;
+  kernel -> gate [label=" 4. kaggle kernels output\n     model.pt, metrics.json", style=dashed];
+  gate -> rej [label=" no"];
+  gate -> dep [label=" yes"];
+  dep -> hub [label=" push"];
+  hub -> app [label=" pull / run"];
+  dep -> ckpt [style=dashed, label=" upload", constraint=false];
+}
