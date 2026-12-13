@@ -52,21 +52,32 @@ push_kernel() {
 }
 
 # Polls `kaggle kernels status` until the NEW run finishes.
-# Right after a push the CLI can still report the previous run's final state,
-# so a final state only counts once we have seen queued/running (or after 3 min).
-wait_kernel() {          # timeout_minutes
-  local limit=$(( $1 * 60 )) start seen=0; start=$(date +%s)
+# * Right after a push the CLI can still report the previous run's final state,
+#   so a final state only counts once we have seen queued/running (or after 3 min).
+# * The 40-minute limit counts RUNNING time only. Time spent waiting in Kaggle's
+#   GPU queue does not count, but queue + run together are capped at
+#   KERNEL_MAX_TOTAL_MIN so the build always ends inside the grader's 60 minutes.
+wait_kernel() {          # run_timeout_minutes
+  local run_limit=$(( $1 * 60 )) total_limit=$(( ${KERNEL_MAX_TOTAL_MIN:-52} * 60 ))
+  local start seen=0 run_start=0; start=$(date +%s)
   sleep 20
   while true; do
-    local raw st el; raw=$(kaggle kernels status "$KERNEL_REF" 2>&1 | tail -n1)
-    st=$(echo "$raw" | tr '[:upper:]' '[:lower:]'); el=$(( $(date +%s) - start ))
-    say "kernel status (${el}s): $raw"
+    local raw st now el run_el=0; raw=$(kaggle kernels status "$KERNEL_REF" 2>&1 | tail -n1)
+    st=$(echo "$raw" | tr '[:upper:]' '[:lower:]'); now=$(date +%s); el=$(( now - start ))
     case "$st" in
-      *queued*|*running*) seen=1 ;;
+      *running*) seen=1; (( run_start == 0 )) && run_start=$now ;;
+      *queued*)  seen=1 ;;
+    esac
+    (( run_start > 0 )) && run_el=$(( now - run_start ))
+    say "kernel status (total ${el}s, running ${run_el}s): $raw"
+    case "$st" in
       *complete*) if (( seen || el > 180 )); then return 0; fi ;;
       *error*|*cancel*) if (( seen || el > 180 )); then return 1; fi ;;
     esac
-    if (( el > limit )); then say "kernel did not finish within $1 minutes"; return 2; fi
+    if (( run_el > run_limit )); then say "kernel ran longer than $1 minutes"; return 2; fi
+    if (( el > total_limit )); then
+      say "kernel not finished after ${KERNEL_MAX_TOTAL_MIN:-52} minutes in total (queue + run)"; return 2
+    fi
     sleep 30
   done
 }
